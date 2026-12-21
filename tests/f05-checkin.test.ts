@@ -297,3 +297,89 @@ describe('F05-AC-01 / X-F05-F03-01 mensagens de R10', () => {
     expect(await checkin(neighbor, v1.code)).toBe(MSG.admitted);
   });
 });
+
+describe('F05-AC-02 check-ins simultâneos', () => {
+  it('três rodadas de 20 check-ins simultâneos do mesmo código liberam exatamente uma entrada', async () => {
+    const id = await createEvent('Simultaneo');
+    for (let round = 0; round < 3; round++) {
+      const ticket = await insertTicket(id, 'confirmed');
+      const results = await Promise.all(Array.from({ length: 20 }, () => checkin(id, ticket.code)));
+      expect(results.filter((m) => m === MSG.admitted)).toHaveLength(1);
+      expect(results.filter((m) => m === MSG.used)).toHaveLength(19);
+      const row = await ticketByCode(ticket.code);
+      expect(row.checked_in_at).not.toBeNull();
+      expect(row.status).toBe('confirmed');
+    }
+  });
+
+  it('com o cancelamento no meio do mesmo código: nunca «Ingresso não confirmado», no máximo uma liberada', async () => {
+    const id = await createEvent('Corrida');
+    const ticket = await insertTicket(id, 'confirmed');
+    const pending = Array.from({ length: 20 }, (_, i) => sleep(i * 3).then(() => checkin(id, ticket.code)));
+    await sleep(25);
+    await cancelEvent(id);
+    const results = await Promise.all(pending);
+    expect(results).not.toContain(MSG.notConfirmed);
+    expect(results.every((m) => m === MSG.admitted || m === MSG.used || m === MSG.cancelled)).toBe(true);
+    const admitted = results.filter((m) => m === MSG.admitted).length;
+    expect(admitted).toBeLessThanOrEqual(1);
+    const row = await ticketByCode(ticket.code);
+    expect(row.status).toBe('refunded');
+    expect(row.checked_in_at !== null).toBe(admitted === 1);
+  });
+
+  it('com o cancelamento no meio, códigos distintos: cada resposta é «Entrada liberada» ou «Evento cancelado»', async () => {
+    const id = await createEvent('Corrida distintos');
+    const tickets = await Promise.all(Array.from({ length: 20 }, () => insertTicket(id, 'confirmed')));
+    const pending = tickets.map((t, i) => sleep(i * 3).then(() => checkin(id, t.code)));
+    await sleep(25);
+    await cancelEvent(id);
+    const results = await Promise.all(pending);
+    expect(results.every((m) => m === MSG.admitted || m === MSG.cancelled)).toBe(true);
+    const rows = await ticketsOf(id);
+    // Cada liberada foi gravada antes do cancelamento (e virou estornada com check-in); nenhuma depois.
+    expect(rows.filter((t) => t.checked_in_at !== null)).toHaveLength(results.filter((m) => m === MSG.admitted).length);
+    expect(rows.every((t) => t.status === 'refunded')).toBe(true);
+  });
+});
+
+describe('F05-AC-03 / X-F05-F02-01 só o dono faz check-in', () => {
+  it('B, visitante e participante não marcam nada; o 404 é igual ao da F02; o dono libera depois', async () => {
+    const idA = await createEvent('Acesso');
+    const idB = await createEvent('Evento B', { token: tokenB });
+    const ticket = await buy(idA, CARD.approveFast);
+    expect(ticket.status).toBe('confirmed');
+
+    const getB = await request('GET', `/organizer/events/${idA}`, { token: tokenB });
+    const postB = await request('POST', `/organizer/events/${idA}/checkin`, { token: tokenB, form: { code: ticket.code } });
+    const emptyB = await request('POST', `/organizer/events/${idA}/checkin`, { token: tokenB });
+    const emptyFormB = await request('POST', `/organizer/events/${idA}/checkin`, { token: tokenB, form: {} });
+    const noneB = await request('POST', '/organizer/events/evt_000000000000/checkin', { token: tokenB, form: { code: ticket.code } });
+    for (const res of [getB, postB, emptyB, emptyFormB, noneB]) {
+      expect(res.status).toBe(404);
+      expect(res.body).toContain('Página não encontrada');
+    }
+    for (const res of [postB, emptyB, emptyFormB, noneB]) {
+      expect(res.body).toBe(getB.body);
+      for (const leak of [idA, ticket.code, 'Acesso F05', 'name="code"', 'checkin-resultado']) expect(res.body).not.toContain(leak);
+    }
+
+    expect(await checkin(idB, ticket.code, tokenB)).toBe(MSG.invalid);
+
+    const visitor = await request('POST', `/organizer/events/${idA}/checkin`, { form: { code: ticket.code } });
+    expect(visitor.status).toBe(302);
+    expect(visitor.location).toBe('/login');
+
+    const participant = await request('POST', `/organizer/events/${idA}/checkin`, { token: tokenP, form: { code: ticket.code } });
+    expect(participant.status).toBe(403);
+    expect(participant.body).toContain('Acesso restrito a organizadores');
+    expect(participant.body).not.toContain('checkin-resultado');
+
+    const untouched = await ticketByCode(ticket.code);
+    expect(untouched.status).toBe('confirmed');
+    expect(untouched.checked_in_at).toBeNull();
+
+    expect(await checkin(idA, ticket.code)).toBe(MSG.admitted);
+    expect((await ticketByCode(ticket.code)).checked_in_at).not.toBeNull();
+  });
+});
