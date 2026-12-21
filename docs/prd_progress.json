@@ -94,14 +94,14 @@
         "F04",
         "F05"
       ],
-      "status": "pending",
-      "cycles": 0,
+      "status": "done",
+      "cycles": 1,
       "failure_reason": null,
-      "report_path": null,
+      "report_path": "docs/features/F06-cancelamento/evals/eval-20261221T1946Z.md",
       "pr": null,
-      "started_at": null,
-      "updated_at": "2026-12-21T17:12:14Z",
-      "completed_at": null
+      "started_at": "2026-12-21T19:20:00Z",
+      "updated_at": "2026-12-21T20:05:00Z",
+      "completed_at": "2026-12-21T20:05:00Z"
     },
     "F07": {
       "name": "Painel",
