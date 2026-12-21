@@ -14,3 +14,4 @@ conversa do implementador. Ele recebe só: o commit, o contrato da feature, o PR
 4. Tempo: os cartões lentos (0003/0004) usam os tempos reais do brief no ambiente do avaliador; espere de verdade.
 5. Grava o relatório em `docs/features/<F0x>-*/evals/eval-<AAAAMMDDTHHMMZ>.md`, no formato de
    `eval-report-template.md`, com data, commit, ferramenta, modelo e veredito por item com evidência.
+7. Antes de escrever o cabeçalho, conte os `**Veredito:**` de cada item (PASS, FAIL, BLOCKED) e confira com o número de itens do contrato; `scripts/check-reports.mjs` recusa relatório em que o cabeçalho não bate.
