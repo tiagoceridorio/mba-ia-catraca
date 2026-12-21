@@ -414,3 +414,52 @@ describe('F02 gestão por dono (R13)', () => {
     expect((await rowById(id)).status).toBe('draft');
   });
 });
+
+describe('F02 vitrine (R02)', () => {
+  const lineOf = (body: string, id: string) => body.split('\n').filter((l) => l.includes(`href="/events/${id}"`));
+
+  it('rascunho fora; publicado dentro, sem cookie, com data, local, preço e vagas numa linha', async () => {
+    const name = `Vitrine F02 ${RUN}`;
+    const id = await createAs(tokenA, name);
+    const before = await request('GET', '/');
+    expect(before.status).toBe(200);
+    expect(before.body).toContain('Eventos à venda');
+    expect(lineOf(before.body, id)).toEqual([]);
+    expect((await request('POST', `/organizer/events/${id}/publish`, { token: tokenA })).status).toBe(303);
+    const after = await request('GET', '/');
+    const lines = lineOf(after.body, id);
+    expect(lines).toHaveLength(1);
+    for (const s of [name, '10/03/2030 21:00', 'Porão F02', 'R$ 150,00', 'Vagas disponíveis: 50']) expect(lines[0]).toContain(s);
+    expect(after.body).toContain('href="/login"');
+  });
+
+  it('edição de publicado reflete na vitrine; rascunho continua fora; com sessão a nav mostra o usuário', async () => {
+    const draft = await createAs(tokenA, `Rascunho F02 ${RUN}`);
+    const id = await createAs(tokenA, `Republica F02 ${RUN}`);
+    await request('POST', `/organizer/events/${id}/publish`, { token: tokenA });
+    const edit = await request('POST', `/organizer/events/${id}/edit`, { token: tokenA, form: form(`Republica F02 ${RUN}`, { capacity: '60', price: '99,90' }) });
+    expect(edit.status).toBe(303);
+    const page = await request('GET', '/', { token: tokenP });
+    expect(lineOf(page.body, draft)).toEqual([]);
+    const [line] = lineOf(page.body, id);
+    expect(line).toContain('R$ 99,90');
+    expect(line).toContain('Vagas disponíveis: 60');
+    expect(line).not.toContain('R$ 150,00');
+    expect(page.body).toContain('Participante Demo');
+  });
+
+  it('evento cancelado sai da vitrine', async () => {
+    const id = await createAs(tokenA, `Fora F02 ${RUN}`);
+    await request('POST', `/organizer/events/${id}/publish`, { token: tokenA });
+    expect(lineOf((await request('GET', '/')).body, id)).toHaveLength(1);
+    await db.query("UPDATE events SET status = 'cancelled', cancelled_at = now() WHERE id = $1", [id]);
+    expect(lineOf((await request('GET', '/')).body, id)).toEqual([]);
+  });
+
+  it('B não altera evento de A e ele continua fora da vitrine', async () => {
+    const id = await createAs(tokenA, `Alheio F02 ${RUN}`);
+    expect((await request('POST', `/organizer/events/${id}/publish`, { token: tokenB })).status).toBe(404);
+    expect((await rowById(id)).status).toBe('draft');
+    expect(lineOf((await request('GET', '/')).body, id)).toEqual([]);
+  });
+});
