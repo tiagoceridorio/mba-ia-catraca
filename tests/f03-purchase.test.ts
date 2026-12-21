@@ -368,3 +368,155 @@ describe('F03 evento à venda (F02 → F03)', () => {
     expect(await capacityOf(event.id)).toBe(4);
   });
 });
+
+// O worker roda a cada 200 ms sem escala: a resposta é aplicada até um intervalo (mais folga) depois do vencimento.
+const WORKER_SLACK_S = 0.5;
+
+async function myTicketLine(token: string, ticketId: string): Promise<string> {
+  const res = await request('GET', '/me/tickets', { token });
+  expect(res.status).toBe(200);
+  return res.body.split('\n').find((l) => l.includes(`id="ticket-${ticketId}"`)) ?? '';
+}
+
+describe('F03 worker do gateway e «Meus ingressos»', () => {
+  it('F03-AC-01: compra 0001 responde na hora, nasce pendente e fica confirmada no tempo do gateway', async () => {
+    const event = await createEvent('Compra', 10, { price: '150,00' });
+    const started = Date.now();
+    const res = await buy(event.id, CARD.approveFast);
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(res.status).toBe(303);
+    expect(res.location).toBe('/me/tickets');
+    const [t, ...rest] = await tickets(event.id);
+    expect(rest).toEqual([]);
+    expect(t).toMatchObject({ status: 'pending', channel: 'showcase', buyer_user_id: participantId, buyer_email: 'participante@example.com', price_cents: 15000, card_last4: '0001', gateway_outcome: 'approved' });
+    expect(t!.code).toMatch(CODE_RE);
+    expect(t!.id).toMatch(/^tkt_[0-9a-f]{12}$/);
+    const pending = await myTicketLine(tokenP, t!.id);
+    for (const s of [event.name, '10/03/2030 21:00', 'Status: pendente', `Código: ${t!.code}`, 'R$ 150,00']) expect(pending).toContain(s);
+    await sleep((5 * SCALE + 1) * 1000);
+    const confirmed = await myTicketLine(tokenP, t!.id);
+    expect(confirmed).toContain('Status: confirmado');
+    expect(confirmed).toContain(`Código: ${t!.code}`);
+    const [after] = await tickets(event.id);
+    expect(after!.status).toBe('confirmed');
+    expect(after!.resolved_s!).toBeGreaterThanOrEqual(2 * SCALE);
+    expect(after!.resolved_s!).toBeGreaterThanOrEqual(after!.due_s);
+    expect(after!.resolved_s!).toBeLessThanOrEqual(5 * SCALE + WORKER_SLACK_S);
+  });
+
+  it('F03-AC-02: compra pendente ocupa a vaga; a recusa libera', async () => {
+    const event = await createEvent('Vaga', 1);
+    expect((await buy(event.id, CARD.declineFast)).status).toBe(303);
+    expect((await tickets(event.id))[0]!.status).toBe('pending');
+    expect(await showcaseLine(event.id)).toContain('Ingressos esgotados');
+    const page = await request('GET', `/events/${event.id}`, { token: tokenP });
+    expect(page.body).toContain('Ingressos esgotados');
+    expect(page.body).not.toContain('name="cardNumber"');
+    const second = await buy(event.id, CARD.approveFast);
+    expect(second.status).toBe(409);
+    expect(second.body).toContain('Ingressos esgotados');
+    expect(await tickets(event.id)).toHaveLength(1);
+    await sleep((5 * SCALE + 1) * 1000);
+    expect((await tickets(event.id))[0]!.status).toBe('declined');
+    expect(await showcaseLine(event.id)).toContain('Vagas disponíveis: 1');
+    expect((await request('GET', `/events/${event.id}`, { token: tokenP })).body).toContain('name="cardNumber"');
+    expect((await buy(event.id, CARD.approveFast)).status).toBe(303);
+    expect((await tickets(event.id)).map((r) => `${r.card_last4}|${r.status}`)).toEqual(['0002|declined', '0001|pending']);
+  });
+
+  it('F03-AC-05: resposta e tempo seguem o final do cartão', async () => {
+    const event = await createEvent('Gateway', 10);
+    const finals = [
+      [CARD.approveFast, 'approved', 'confirmed', 2, 4.5],
+      [CARD.declineFast, 'declined', 'declined', 2, 4.5],
+      [CARD.approveSlow, 'approved', 'confirmed', 30, 39.5],
+      [CARD.declineSlow, 'declined', 'declined', 30, 39.5],
+      [CARD.other, 'declined', 'declined', 2, 4.5],
+    ] as const;
+    for (const [card] of finals) expect((await buy(event.id, card)).status).toBe(303);
+    const rows = await tickets(event.id);
+    expect(rows.map((r) => r.status)).toEqual(['pending', 'pending', 'pending', 'pending', 'pending']);
+    const eps = 0.002;
+    rows.forEach((r, i) => {
+      const [card, outcome, , min, max] = finals[i]!;
+      expect(r.card_last4).toBe(card.slice(-4));
+      expect(r.gateway_outcome).toBe(outcome);
+      expect(r.due_s).toBeGreaterThanOrEqual(min * SCALE - eps);
+      expect(r.due_s).toBeLessThanOrEqual(max * SCALE + eps);
+    });
+    await sleep((40 * SCALE + 1) * 1000);
+    const done = await tickets(event.id);
+    done.forEach((r, i) => {
+      const [, , status, min] = finals[i]!;
+      expect(r.status).toBe(status);
+      expect(r.resolved_s!).toBeGreaterThanOrEqual(min * SCALE);
+      expect(r.resolved_s!).toBeLessThanOrEqual((min === 2 ? 5 : 40) * SCALE + WORKER_SLACK_S);
+    });
+    const list = (await request('GET', '/me/tickets', { token: tokenP })).body.split('\n').filter((l) => l.includes(event.name));
+    expect(list.filter((l) => l.includes('Status: confirmado'))).toHaveLength(2);
+    expect(list.filter((l) => l.includes('Status: recusado'))).toHaveLength(3);
+  });
+
+  it('F03-AC-06: resposta só muda ingresso pendente, é aplicada uma vez e não se perde', async () => {
+    const event = await createEvent('Condicional', 10);
+    expect((await buy(event.id, CARD.approveSlow)).status).toBe(303);
+    expect((await buy(event.id, CARD.approveFast)).status).toBe(303);
+    const [slow, fast] = await tickets(event.id);
+    const cancel = await db.query("UPDATE tickets SET status = 'cancelled', updated_at = now() WHERE id = $1 AND status = 'pending'", [slow!.id]);
+    expect(cancel.rowCount).toBe(1);
+    await sleep((5 * SCALE + 1) * 1000);
+    const first = await tickets(event.id);
+    expect(first.find((r) => r.id === fast!.id)).toMatchObject({ status: 'confirmed' });
+    const resolvedAt = first.find((r) => r.id === fast!.id)!.resolved_at!.getTime();
+    await sleep((40 * SCALE + 1) * 1000);
+    const later = await tickets(event.id);
+    const cancelled = later.find((r) => r.id === slow!.id)!;
+    expect(cancelled.status).toBe('cancelled');
+    expect(cancelled.resolved_at).toBeNull();
+    const { rows: due } = await db.query<{ past: boolean }>('SELECT payment_due_at < now() AS past FROM tickets WHERE id = $1', [slow!.id]);
+    expect(due[0]!.past).toBe(true);
+    const confirmed = later.find((r) => r.id === fast!.id)!;
+    expect(confirmed.status).toBe('confirmed');
+    expect(confirmed.resolved_at!.getTime()).toBe(resolvedAt);
+    expect(await myTicketLine(tokenP, slow!.id)).toContain('Status: cancelado');
+
+    // Resposta já vencida enquanto ninguém a aplicou (worker parado): o próximo passo aplica.
+    const overdue = await insertTicketRow(event.id, 'pending', "now() - interval '1 second'");
+    await sleep(1000);
+    const { rows } = await db.query<{ status: string; ok: boolean }>(
+      'SELECT status, resolved_at > payment_due_at AS ok FROM tickets WHERE id = $1',
+      [overdue],
+    );
+    expect(rows[0]).toEqual({ status: 'confirmed', ok: true });
+  });
+
+  it('X-F03-F01-01: participante recém-cadastrado vê o ingresso só nos próprios «Meus ingressos»; visitante e organizador não compram', async () => {
+    const event = await createEvent('Acesso', 10);
+    const email = `ana.${RUN}@example.com`;
+    const tokenAna = await signup('Ana F03', email, 'senha-ana-f03');
+    const empty = await request('GET', '/me/tickets', { token: tokenAna });
+    expect(empty.status).toBe(200);
+    expect(empty.body).toContain('Você ainda não comprou ingressos');
+    expect((await buy(event.id, CARD.approveFast, tokenAna)).status).toBe(303);
+    const [t, ...rest] = await tickets(event.id);
+    expect(rest).toEqual([]);
+    expect(t!.buyer_email).toBe(email);
+    const mine = await request('GET', '/me/tickets', { token: tokenAna });
+    expect(mine.body).toContain('Meus ingressos');
+    expect(mine.body).toContain(`Código: ${t!.code}`);
+    expect(mine.body).not.toContain('Você ainda não comprou ingressos');
+    const seed = await request('GET', '/me/tickets', { token: tokenP });
+    expect(seed.body).not.toContain(event.name);
+    expect(seed.body).not.toContain(t!.code);
+
+    for (const res of [await request('GET', '/me/tickets'), await buy(event.id, CARD.approveFast, '')]) {
+      expect(res.status).toBe(302);
+      expect(res.location).toBe('/login');
+    }
+    for (const res of [await request('GET', '/me/tickets', { token: tokenA }), await buy(event.id, CARD.approveFast, tokenA), await buy(event.id, '1', tokenA)]) {
+      expect(res.status).toBe(403);
+      expect(res.body).toContain('Acesso restrito a participantes');
+    }
+    expect(await tickets(event.id)).toHaveLength(1);
+  });
+});

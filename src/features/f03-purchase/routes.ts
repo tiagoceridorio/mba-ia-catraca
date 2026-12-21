@@ -5,8 +5,8 @@ import { getSessionUser, requireParticipant, sessionUser, type SessionUser } fro
 import { availableSeats, getEvent, isOnSale, type EventRecord } from '../f02-events/index.js';
 import { CARD_INVALID_MESSAGE, SOLD_OUT_MESSAGE } from './model.js';
 import { purchaseTicket } from './purchase.js';
-import { occupiedSeats } from './repo.js';
-import { eventPage, eventUnavailablePage } from './views.js';
+import { listTicketsByBuyer, occupiedSeats } from './repo.js';
+import { eventPage, eventUnavailablePage, myTicketsPage } from './views.js';
 
 const HTML = 'text/html; charset=utf-8';
 
@@ -64,5 +64,11 @@ export function registerRoutes(app: FastifyInstance): void {
     if (!event || result.error === 'event_not_available') return html(reply, 404, eventUnavailablePage(user));
     if (result.error === 'invalid_card') return renderEvent(reply, 422, event, user, CARD_INVALID_MESSAGE);
     return html(reply, 409, eventPage(event, user, { available: 0, message: SOLD_OUT_MESSAGE }));
+  });
+
+  // R09: só os ingressos do participante logado.
+  app.get('/me/tickets', participant, async (request, reply) => {
+    const user = sessionUser(request);
+    return html(reply, 200, myTicketsPage(user, await listTicketsByBuyer(user.id)));
   });
 }

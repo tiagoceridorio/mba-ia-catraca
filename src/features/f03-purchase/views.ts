@@ -1,7 +1,8 @@
 // HTML das páginas da F03, sempre dentro do layout da fundação. Uma linha de HTML por ingresso nas listas (D13).
 import { esc, layout, type LayoutUser } from '../../http/html.js';
 import { formatCents, formatStartsAt, type EventRecord } from '../f02-events/index.js';
-import { EVENT_UNAVAILABLE_MESSAGE, SOLD_OUT_MESSAGE } from './model.js';
+import { EVENT_UNAVAILABLE_MESSAGE, SOLD_OUT_MESSAGE, ticketStatusLabel } from './model.js';
+import type { BuyerTicket } from './repo.js';
 
 function alertBox(message?: string): string {
   return message ? `<p class="erro" role="alert"><strong>${esc(message)}</strong></p>` : '';
@@ -38,6 +39,19 @@ export function eventPage(event: EventRecord, user: LayoutUser | null, state: Ev
     '<p><a href="/">Voltar à vitrine</a></p>',
   ].filter(Boolean);
   return layout(event.name, body.join('\n'), user);
+}
+
+/** «Meus ingressos»: uma linha de HTML por ingresso, mais recente primeiro. */
+export function myTicketsPage(user: LayoutUser, tickets: BuyerTicket[]): string {
+  const list = tickets.length
+    ? `<ul>\n${tickets
+        .map(
+          (t) =>
+            `<li id="ticket-${esc(t.id)}">${esc(t.eventName)} · ${esc(formatStartsAt(t.eventStartsAt))} · Status: ${esc(ticketStatusLabel(t.status))} · Código: ${esc(t.code)} · ${esc(formatCents(t.priceCents))}</li>`,
+        )
+        .join('\n')}\n</ul>`
+    : '<p>Você ainda não comprou ingressos</p>';
+  return layout('Meus ingressos', `${list}\n<p><a href="/">Voltar à vitrine</a></p>`, user);
 }
 
 /** Igual para rascunho, cancelado e inexistente: não ecoa id, nome nem caminho (D11). */
