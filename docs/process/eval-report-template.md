@@ -8,7 +8,7 @@
 - **Modelo:** <id do modelo>
 - **Ambiente:** projeto Compose `<nome>`, `<URL>`, subido com `./scripts/up.sh` a partir do commit avaliado
 - **Veredito geral:** APROVADO | REPROVADO
-- **Itens:** N aprovados · N reprovados · N bloqueados
+- **Itens:** N aprovados · N reprovados · N bloqueados  ← só os itens do contrato (os gates ficam na tabela abaixo); a soma é o número de itens do contrato
 
 ## Quality gates
 | Gate | Comando | Resultado |
