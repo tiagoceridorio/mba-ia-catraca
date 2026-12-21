@@ -10,6 +10,7 @@ Estado do projeto: [docs/prd_progress.json](docs/prd_progress.json). O `CLAUDE.m
 - Worktree de feature (wave paralela): `./scripts/worktree.sh F04 api-parceiros 8084`.
 - Nunca rode `npm`, `node dist/...` ou o servidor no host: tudo de produto roda em container. Node no host só para os
   scripts `scripts/*.mjs`.
+- Os scripts de agente (`scripts/agents/*.sh`) usam também `claude` e `python3` no host; subir, derrubar e gates não.
 
 ## Mapa dos artefatos
 | O quê | Onde |

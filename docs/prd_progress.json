@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "prd_path": "docs/PRD.md",
-  "generated_at": "2026-12-21T17:12:14Z",
+  "generated_at": "2026-12-21T20:40:00Z",
   "features": {
     "F01": {
       "name": "Contas e acesso",
@@ -12,7 +12,7 @@
       "cycles": 1,
       "failure_reason": null,
       "report_path": "docs/features/F01-contas/evals/eval-20261221T1737Z.md",
-      "pr": null,
+      "pr": "https://github.com/tiagoceridorio/mba-ia-catraca/pull/1",
       "started_at": "2026-12-21T17:22:49Z",
       "updated_at": "2026-12-21T17:45:00Z",
       "completed_at": "2026-12-21T17:45:00Z"
@@ -28,7 +28,7 @@
       "cycles": 1,
       "failure_reason": null,
       "report_path": "docs/features/F02-eventos/evals/eval-20261221T1753Z.md",
-      "pr": null,
+      "pr": "https://github.com/tiagoceridorio/mba-ia-catraca/pull/2",
       "started_at": "2026-12-21T17:50:00Z",
       "updated_at": "2026-12-21T18:05:00Z",
       "completed_at": "2026-12-21T18:05:00Z"
@@ -45,7 +45,7 @@
       "cycles": 2,
       "failure_reason": null,
       "report_path": "docs/features/F03-ingressos/evals/eval-20261221T1905Z.md",
-      "pr": null,
+      "pr": "https://github.com/tiagoceridorio/mba-ia-catraca/pull/3",
       "started_at": "2026-12-21T18:10:00Z",
       "updated_at": "2026-12-21T19:35:00Z",
       "completed_at": "2026-12-21T18:40:00Z"
@@ -62,7 +62,7 @@
       "cycles": 2,
       "failure_reason": null,
       "report_path": "docs/features/F04-api-parceiros/evals/eval-20261221T1913Z.md",
-      "pr": null,
+      "pr": "https://github.com/tiagoceridorio/mba-ia-catraca/pull/6",
       "started_at": "2026-12-21T18:45:00Z",
       "updated_at": "2026-12-21T19:40:00Z",
       "completed_at": "2026-12-21T19:40:00Z"
@@ -79,7 +79,7 @@
       "cycles": 1,
       "failure_reason": null,
       "report_path": "docs/features/F05-checkin/evals/eval-20261221T1859Z.md",
-      "pr": null,
+      "pr": "https://github.com/tiagoceridorio/mba-ia-catraca/pull/7",
       "started_at": "2026-12-21T18:45:00Z",
       "updated_at": "2026-12-21T19:40:00Z",
       "completed_at": "2026-12-21T19:40:00Z"
@@ -98,7 +98,7 @@
       "cycles": 1,
       "failure_reason": null,
       "report_path": "docs/features/F06-cancelamento/evals/eval-20261221T1946Z.md",
-      "pr": null,
+      "pr": "https://github.com/tiagoceridorio/mba-ia-catraca/pull/10",
       "started_at": "2026-12-21T19:20:00Z",
       "updated_at": "2026-12-21T20:05:00Z",
       "completed_at": "2026-12-21T20:05:00Z"
@@ -118,7 +118,7 @@
       "cycles": 1,
       "failure_reason": null,
       "report_path": "docs/features/F07-painel/evals/eval-20261221T2009Z.md",
-      "pr": null,
+      "pr": "https://github.com/tiagoceridorio/mba-ia-catraca/pull/12",
       "started_at": "2026-12-21T19:58:00Z",
       "updated_at": "2026-12-21T20:30:00Z",
       "completed_at": "2026-12-21T20:30:00Z"
