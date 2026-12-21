@@ -1,9 +1,9 @@
-import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { DUMMY_HASH, hashPassword, verifyPassword } from './password.js';
 import { deleteExpiredSessions, findUserByEmail, insertParticipant } from './repo.js';
-import { endSession, requireUser, sessionUser, startSession } from './session.js';
+import { endSession, requireOrganizer, requireUser, sessionUser, startSession } from './session.js';
 import { MESSAGES, validateLogin, validateSignup } from './validation.js';
-import { loginPage, mePage, signupPage } from './views.js';
+import { loginPage, mePage, notFoundPage, signupPage } from './views.js';
 
 const HTML = 'text/html; charset=utf-8';
 
@@ -68,4 +68,12 @@ export function registerRoutes(app: FastifyInstance): void {
   });
 
   app.get('/me', { onRequest: requireUser }, async (request, reply) => html(reply, 200, mePage(sessionUser(request))));
+
+  // Rede de segurança da área do organizador (D5): endereço sem rota própria continua protegido.
+  // Rotas estáticas e paramétricas de F02/F05/F06/F07 vencem a curinga no roteador.
+  const organizerFallback = async (request: FastifyRequest, reply: FastifyReply) =>
+    html(reply, 404, notFoundPage(sessionUser(request)));
+  for (const url of ['/organizer', '/organizer/*']) {
+    app.route({ method: ['GET', 'POST'], url, onRequest: requireOrganizer, handler: organizerFallback });
+  }
 }

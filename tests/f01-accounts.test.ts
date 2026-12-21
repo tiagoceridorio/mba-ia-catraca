@@ -143,6 +143,42 @@ describe('F01 cadastro', () => {
   });
 });
 
+describe('F01 guarda da área do organizador (R13)', () => {
+  const paths: Array<['GET' | 'POST', string]> = [
+    ['GET', '/organizer'],
+    ['GET', '/organizer/events'],
+    ['GET', '/organizer/events/qualquer-id'],
+    ['POST', '/organizer/events'],
+    ['POST', '/organizer'],
+  ];
+
+  it('visitante vai para /login, inclusive em POST incompleto', async () => {
+    for (const [method, path] of paths) {
+      const res = await request(method, path, method === 'POST' ? { form: { name: 'X' } } : {});
+      expect([method, path, res.status, res.location]).toEqual([method, path, 302, '/login']);
+    }
+  });
+
+  it('participante recebe 403 «Acesso restrito a organizadores»', async () => {
+    const { token } = await login(SEED.p.email, SEED.p.password);
+    for (const [method, path] of paths) {
+      const res = await request(method, path, { token, ...(method === 'POST' ? { form: { name: 'X' } } : {}) });
+      expect([method, path, res.status]).toEqual([method, path, 403]);
+      expect(res.body).toContain('Acesso restrito a organizadores');
+    }
+  });
+
+  it('organizador passa pela guarda e recebe 404 onde não há rota', async () => {
+    const { token } = await login(SEED.a.email, SEED.a.password);
+    const res = await request('GET', '/organizer/nao-existe', { token });
+    expect(res.status).toBe(404);
+    expect(res.body).toContain('Página não encontrada');
+    expect(res.body).not.toContain('Acesso restrito');
+    const post = await request('POST', '/organizer/nao-existe/x', { token, form: { a: '1' } });
+    expect(post.status).toBe(404);
+  });
+});
+
 describe('F01 login e logout', () => {
   it('participante da seed entra e cai na vitrine; /me mostra o perfil', async () => {
     const { res, token } = await login(SEED.p.email, SEED.p.password);
