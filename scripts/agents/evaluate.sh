@@ -34,4 +34,14 @@ AskUserQuestion. Ao final, derrube o ambiente com ./scripts/down.sh e responda s
   --disallowedTools "Edit" "Bash(git add:*)" "Bash(git commit:*)" "Bash(git push:*)" "Bash(git checkout:*)" "Bash(rm:*)" "Bash(npm:*)" "Bash(npx:*)" "AskUserQuestion" \
   > "$LOGS/eval-$FID-$STAMP.json" 2> "$LOGS/eval-$FID-$STAMP.err"
 python3 -c "import json;d=json.load(open('$LOGS/eval-$FID-$STAMP.json'));print(d.get('subtype'),d.get('num_turns'),d.get('session_id'));print(d.get('result',''))"
+# A contagem não depende do modelo: o script confere e, se não bater, devolve ao mesmo avaliador antes do commit.
+SID=$(python3 -c "import json;print(json.load(open('$LOGS/eval-$FID-$STAMP.json')).get('session_id',''))")
+for TENTATIVA in 1 2; do
+  MSG=$(node "$ROOT/scripts/agents/eval-count.mjs" "$DIR/$REPORT" "$DIR/$FDIR/contract.md") && break
+  echo "contagem: $MSG"
+  claude -p --resume "$SID" "Conferência automática do relatório: $MSG Corrija só a linha **Itens:** do relatório $REPORT (reescreva o arquivo com Write, mudando apenas essa linha) e responda só «corrigido»." \
+    --output-format json --permission-mode acceptEdits --allowedTools "Read" "Write($FDIR/evals/**)" \
+    --disallowedTools "Edit" "Bash" "AskUserQuestion" > "$LOGS/eval-$FID-$STAMP-contagem$TENTATIVA.json" 2>&1
+done
+node "$ROOT/scripts/agents/eval-count.mjs" "$DIR/$REPORT" "$DIR/$FDIR/contract.md" || { echo "AVALIAÇÃO COM CONTAGEM INCONSISTENTE"; exit 5; }
 echo "relatório: $DIR/$REPORT"
