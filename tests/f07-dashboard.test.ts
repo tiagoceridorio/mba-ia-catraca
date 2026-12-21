@@ -11,6 +11,9 @@ const RUN = `${Date.now()}${randomBytes(3).toString('hex')}`;
 const COOKIE = 'catraca_session';
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const UNKNOWN_EVENT = 'evt_000000000000';
+const SCALE = Number(process.env.GATEWAY_DELAY_SCALE ?? '1');
+const API_KEY = process.env.PARTNER_API_KEY ?? 'catraca-parceiro-dev';
+const CARD = { approve: '4000000000000001', decline: '4000000000000002', approveSlow: '4000000000000003', declineSlow: '4000000000000004' };
 
 type Channel = 'showcase' | 'partner';
 type Status = 'pending' | 'confirmed' | 'declined' | 'cancelled' | 'refunded';
@@ -118,6 +121,32 @@ async function panel(id: string, token = tokenA): Promise<Panel> {
   return panelOf(res.body);
 }
 
+/** Espera o worker aplicar as respostas do gateway até o painel ficar como esperado. */
+async function expectPanel(id: string, expected: Panel): Promise<void> {
+  await expect.poll(() => panel(id), { timeout: 15_000 + 40_000 * SCALE, interval: 50 }).toEqual(expected);
+}
+
+/** Compra real pelo canal; devolve o status HTTP (aceita: 303 na vitrine, 202 na API). */
+async function buy(channel: Channel, eventId: string, cardNumber: string): Promise<number> {
+  if (channel === 'showcase') {
+    return (await request('POST', `/events/${eventId}/purchase`, { token: tokenP, form: { cardNumber } })).status;
+  }
+  const headers = { 'x-api-key': API_KEY, 'content-type': 'application/json' };
+  const body = JSON.stringify({ buyerEmail: 'parceiro.f07@example.com', cardNumber });
+  return (await send('POST', `/api/partner/events/${eventId}/purchases`, headers, body)).status;
+}
+
+async function cancelEvent(id: string): Promise<void> {
+  expect((await request('POST', `/organizer/events/${id}/cancel`, { token: tokenA })).status).toBe(303);
+}
+
+/** Check-in pela rota da F05: a mensagem e o painel da própria resposta. */
+async function checkIn(eventId: string, code: string): Promise<{ message: string | undefined; panel: Panel }> {
+  const res = await request('POST', `/organizer/events/${eventId}/checkin`, { token: tokenA, form: { code } });
+  expect(res.status).toBe(200);
+  return { message: /<strong>((?:Ingresso|Entrada|Evento)[^<]*)<\/strong>/.exec(res.body)?.[1], panel: panelOf(res.body) };
+}
+
 function randomCode(): string {
   let code = '';
   for (let i = 0; i < 8; i++) code += ALPHABET[randomInt(ALPHABET.length)];
@@ -201,22 +230,18 @@ describe('F07-AC-02 receita pelo preço de cada compra', () => {
     const id = await createEvent('Receita', { price: '1000,00' });
     const setPrice = async (price: string) =>
       expect((await request('POST', `/organizer/events/${id}/edit`, { token: tokenA, form: eventForm('Receita', 10, price) })).status).toBe(303);
-    const buy = async () =>
-      expect(
-        (await request('POST', `/events/${id}/purchase`, { token: tokenP, form: { cardNumber: '4000000000000001' } })).status,
-      ).toBe(303);
-    await buy();
-    await expect.poll(() => panel(id), { timeout: 15_000 }).toEqual([1, 0, 0, 9, 'R$ 1.000,00', 0]);
+    expect(await buy('showcase', id, CARD.approve)).toBe(303);
+    await expectPanel(id, [1, 0, 0, 9, 'R$ 1.000,00', 0]);
     await setPrice('1500,50');
     expect(await panel(id)).toEqual([1, 0, 0, 9, 'R$ 1.000,00', 0]);
-    await buy();
+    expect(await buy('partner', id, CARD.approve)).toBe(202);
     // O vencimento vai para longe para garantir que a compra ainda está pendente quando o preço muda.
     const held = await db.query("UPDATE tickets SET payment_due_at = now() + interval '1 hour' WHERE event_id = $1 AND status = 'pending'", [id]);
     expect(held.rowCount).toBe(1);
     await setPrice('5,00');
     expect(await panel(id)).toEqual([1, 1, 0, 8, 'R$ 1.000,00', 0]);
     await db.query("UPDATE tickets SET payment_due_at = created_at + interval '1 microsecond' WHERE event_id = $1 AND status = 'pending'", [id]);
-    await expect.poll(() => panel(id), { timeout: 15_000 }).toEqual([2, 0, 0, 8, 'R$ 2.500,50', 0]);
+    await expectPanel(id, [2, 0, 0, 8, 'R$ 2.500,50', 0]);
   });
 
   it('soma acima do limite de int não estoura (D3)', async () => {
@@ -266,5 +291,152 @@ describe('F07-AC-03 / X-F07-F02-01 só o dono vê o painel', () => {
     await insertTicket(b, 'confirmed', { priceCents: 700 });
     expect(await panel(a)).toEqual([1, 1, 1, 8, 'R$ 10,00', 0]);
     expect(await panel(b, tokenB)).toEqual([1, 0, 0, 7, 'R$ 7,00', 0]);
+  });
+});
+
+describe('X-F07-F03-01 compra e resposta do gateway', () => {
+  it('pendente ocupa vaga, aprovação soma receita, recusa devolve a vaga e a lotação editada muda as vagas', async () => {
+    const id = await createEvent('Gateway', { capacity: 2 });
+    expect(await buy('showcase', id, CARD.approveSlow)).toBe(303);
+    expect(await panel(id)).toEqual([0, 1, 0, 1, 'R$ 0,00', 0]);
+    expect(await buy('showcase', id, CARD.declineSlow)).toBe(303);
+    expect(await buy('showcase', id, CARD.approve)).toBe(409);
+    expect(await panel(id)).toEqual([0, 2, 0, 0, 'R$ 0,00', 0]);
+
+    await expectPanel(id, [1, 0, 0, 1, 'R$ 10,00', 0]);
+    expect((await request('GET', `/events/${id}`)).body).toContain('Vagas disponíveis: 1');
+
+    const edit = await request('POST', `/organizer/events/${id}/edit`, { token: tokenA, form: eventForm('Gateway', 9, '10,00') });
+    expect(edit.status).toBe(303);
+    expect(await panel(id)).toEqual([1, 0, 0, 8, 'R$ 10,00', 0]);
+  });
+});
+
+describe('X-F07-F04-01 vitrine e API contam igual', () => {
+  it('as mesmas compras em cada canal dão o mesmo painel', async () => {
+    const channels = ['showcase', 'partner'] as const;
+    const panels = await Promise.all(
+      channels.map(async (channel) => {
+        const id = await createEvent(`Canal ${channel}`, { capacity: 5 });
+        const accepted = channel === 'showcase' ? 303 : 202;
+        for (const card of [CARD.approve, CARD.approve, CARD.decline]) expect(await buy(channel, id, card)).toBe(accepted);
+        await expectPanel(id, [2, 0, 0, 3, 'R$ 20,00', 0]);
+        expect(await buy(channel, id, CARD.approveSlow)).toBe(accepted);
+        const { rows } = await db.query<{ channel: string }>('SELECT DISTINCT channel FROM tickets WHERE event_id = $1', [id]);
+        expect(rows).toEqual([{ channel }]);
+        return panel(id);
+      }),
+    );
+    expect(panels).toEqual([
+      [2, 1, 0, 2, 'R$ 20,00', 0],
+      [2, 1, 0, 2, 'R$ 20,00', 0],
+    ]);
+  });
+});
+
+describe('X-F07-F04-02 / X-F07-F05-01 check-in', () => {
+  it('API e vitrine contam uma vez cada, já na resposta do POST, e continuam em Confirmados e Receita', async () => {
+    const id = await createEvent('Porta');
+    expect(await buy('partner', id, CARD.approve)).toBe(202);
+    expect(await buy('showcase', id, CARD.approve)).toBe(303);
+    expect(await buy('showcase', id, CARD.decline)).toBe(303);
+    await expectPanel(id, [2, 0, 0, 8, 'R$ 20,00', 0]);
+    const pending = await insertTicket(id, 'pending');
+    const { rows } = await db.query<{ key: string; code: string }>(
+      "SELECT channel || ' ' || status AS key, code FROM tickets WHERE event_id = $1",
+      [id],
+    );
+    const codes = new Map(rows.map((t) => [t.key, t.code]));
+
+    const one: Panel = [2, 1, 1, 7, 'R$ 20,00', 0];
+    const two: Panel = [2, 1, 2, 7, 'R$ 20,00', 0];
+    const partner = codes.get('partner confirmed')!;
+    expect(await checkIn(id, partner)).toEqual({ message: 'Entrada liberada', panel: one });
+    expect(await checkIn(id, partner)).toEqual({ message: 'Ingresso já utilizado', panel: one });
+    expect(await checkIn(id, codes.get('showcase declined')!)).toEqual({ message: 'Ingresso não confirmado', panel: one });
+    expect(await checkIn(id, pending)).toEqual({ message: 'Ingresso não confirmado', panel: one });
+    expect(await checkIn(id, codes.get('showcase confirmed')!)).toEqual({ message: 'Entrada liberada', panel: two });
+    expect(await panel(id)).toEqual(two);
+    expect(await countCheckIns(db, id)).toBe(2);
+  });
+});
+
+describe('X-F07-F06-01 cancelamento', () => {
+  it('só Estornados fica diferente de zero, e a resposta tardia do gateway não muda o painel', async () => {
+    const [id, control] = await Promise.all([createEvent('Cancela'), createEvent('Controle')]);
+    await insertTicket(id, 'confirmed', { checkedIn: true });
+    await insertTicket(id, 'confirmed', { channel: 'partner' });
+    await insertTicket(id, 'declined');
+    // Vence em 2 s: depois do cancelamento. O ingresso de controle vence por último e prova que o worker já passou.
+    await insertTicket(id, 'pending', { dueSeconds: 2 });
+    expect(await panel(id)).toEqual([2, 1, 1, 7, 'R$ 20,00', 0]);
+
+    await cancelEvent(id);
+    const cancelled: Panel = [0, 0, 0, 0, 'R$ 0,00', 2];
+    expect(await panel(id)).toEqual(cancelled);
+    expect(await countRefunded(db, id)).toBe(2);
+
+    await insertTicket(control, 'pending', { dueSeconds: 2 });
+    await expectPanel(control, [1, 0, 0, 9, 'R$ 10,00', 0]);
+    expect(await panel(id)).toEqual(cancelled);
+  });
+});
+
+describe('F07 coerência sob concorrência (D1)', () => {
+  it('30 compras simultâneas dos dois canais em lotação 5: em toda leitura, confirmados + pendentes + vagas = 5', async () => {
+    const id = await createEvent('Rajada', { capacity: 5 });
+    const readings: Panel[] = [await panel(id)];
+    let done = false;
+    const reader = async () => {
+      while (!done) readings.push(await panel(id));
+    };
+    const readers = [reader(), reader(), reader()];
+    try {
+      const statuses = await Promise.all(
+        Array.from({ length: 30 }, (_, i) => buy(i % 2 ? 'showcase' : 'partner', id, i % 3 ? CARD.approve : CARD.decline)),
+      );
+      expect(statuses.filter((s) => s === 409).length).toBeGreaterThan(0);
+      // Segue lendo enquanto o worker aplica as respostas.
+      await expect.poll(async () => (await panel(id))[1], { timeout: 15_000 + 10_000 * SCALE, interval: 50 }).toBe(0);
+    } finally {
+      done = true;
+      await Promise.all(readers);
+    }
+    for (const [confirmed, pending, , seats, revenue] of readings) {
+      expect(confirmed + pending + seats).toBe(5);
+      expect(revenue).toBe(`R$ ${confirmed * 10},00`);
+    }
+    // Houve leitura no meio: com pendentes, e não só o painel vazio e o final.
+    expect(readings.some(([, pending]) => pending > 0)).toBe(true);
+  });
+
+  it('cancelamento durante leituras: cada leitura é o painel inteiro de antes ou o inteiro de depois', async () => {
+    const id = await createEvent('Corte', { capacity: 100 });
+    await Promise.all([
+      ...Array.from({ length: 40 }, (_, i) => insertTicket(id, 'confirmed', { checkedIn: i < 15 })),
+      ...Array.from({ length: 30 }, () => insertTicket(id, 'pending')),
+    ]);
+    const before: Panel = [40, 30, 15, 30, 'R$ 400,00', 0];
+    const after: Panel = [0, 0, 0, 0, 'R$ 0,00', 40];
+    expect(await panel(id)).toEqual(before);
+
+    let done = false;
+    const reader = async () => {
+      const seen: Panel[] = [];
+      while (!done) seen.push(await panel(id));
+      seen.push(await panel(id));
+      return seen;
+    };
+    const readers = Array.from({ length: 4 }, reader);
+    try {
+      await cancelEvent(id);
+    } finally {
+      done = true;
+    }
+    for (const seen of await Promise.all(readers)) {
+      const cut = seen.findIndex((p) => p[5] > 0);
+      expect(cut).toBeGreaterThanOrEqual(0);
+      seen.forEach((p, i) => expect(p).toEqual(i < cut ? before : after));
+    }
   });
 });
