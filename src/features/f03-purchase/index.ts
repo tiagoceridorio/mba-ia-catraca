@@ -1,4 +1,15 @@
+import { registerOccupiedSeatsCounter } from '../f02-events/index.js';
 import type { FeatureModule } from '../types.js';
+import { occupiedSeats } from './repo.js';
 
-// F03: ver docs/features/ e docs/PRD.md. Módulo reservado pela fundação; só a feature F03 edita esta pasta.
+// F03 Compra e vagas: ver docs/features/F03-ingressos/. Só a feature F03 edita esta pasta.
+// Gancho da lotação da F02 (D7): vitrine e edição de lotação passam a contar pendentes + confirmados.
+registerOccupiedSeatsCounter(occupiedSeats);
+
 export const feature: FeatureModule = { id: 'F03' };
+
+// API pública da F03 (spec §2), usada por F04–F07.
+export type { PurchaseResult, TicketChannel, TicketRecord, TicketStatus } from './model.js';
+export { SOLD_OUT_MESSAGE, isValidCardNumber, ticketStatusLabel } from './model.js';
+export { applyDueGatewayResponses, findTicketByCode, getTicket, occupiedSeats } from './repo.js';
+export { purchaseTicket, type PurchaseInput } from './purchase.js';
