@@ -1,9 +1,10 @@
 #!/bin/zsh
 # Avaliador: sessão claude -p nova, de contexto vazio, numa worktree destacada no commit avaliado, com projeto
 # Compose e porta próprios. Só pode escrever o relatório da feature. Não commita: o orquestrador commita o arquivo.
-# uso: scripts/agents/evaluate.sh <commit> <F0x> <porta>
+# Roda como o corretor: projeto Compose "catraca", porta 8080, banco limpo. Uma avaliação por vez.
+# uso: scripts/agents/evaluate.sh <commit> <F0x>
 set -eu
-SHA=$(git rev-parse "$1"); FID="$2"; PORT="$3"
+SHA=$(git rev-parse "$1"); FID="$2"; PORT=8080
 ROOT=$(git rev-parse --show-toplevel)
 HERE="$ROOT/scripts/agents"
 LOGS="$ROOT/.agent-logs"; mkdir -p "$LOGS"
@@ -11,15 +12,14 @@ STAMP=$(date -u +%Y%m%dT%H%MZ)
 LOWER=$(echo "$FID" | tr 'A-Z' 'a-z')
 DIR="$ROOT/.worktrees/eval-$LOWER-$STAMP"
 git -C "$ROOT" worktree add --detach "$DIR" "$SHA" >/dev/null
-printf 'CATRACA_PROJECT=catraca-eval-%s\nCATRACA_PORT=%s\n' "$LOWER" "$PORT" > "$DIR/.env.local"
 FDIR=$(cd "$DIR" && ls -d docs/features/$FID-*)
 REPORT="$FDIR/evals/eval-$STAMP.md"
 mkdir -p "$DIR/$FDIR/evals"
 cd "$DIR"
 claude -p "Você é o AVALIADOR independente da feature $FID do projeto Catraca. Você não implementou nada e não conhece a
 conversa de quem implementou. Siga à risca docs/process/evaluator.md. Commit avaliado: $SHA (esta árvore). Seu ambiente:
-projeto Compose catraca-eval-$LOWER, http://localhost:$PORT (já configurado no .env.local; use ./scripts/up.sh e
-./scripts/down.sh). Avalie cada item de $FDIR/contract.md e grave o relatório em $REPORT no formato de
+projeto Compose catraca, http://localhost:8080, como o corretor. Comece por ./scripts/down.sh --clean (banco limpo) e
+./scripts/up.sh; termine com ./scripts/down.sh --clean. Avalie cada item de $FDIR/contract.md e grave o relatório em $REPORT no formato de
 docs/process/eval-report-template.md. Data de hoje: $(date -u +%Y-%m-%dT%H:%MZ). Ferramenta: Claude Code $(claude --version | cut -d' ' -f1),
 sessão claude -p nova. Registre no campo Modelo o id do modelo que você é.
 Não altere nenhum outro arquivo, não altere o ambiente para um item passar, não faça commit. Sem interação: não use

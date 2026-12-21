@@ -28,8 +28,15 @@ Cada etapa termina num estado com gates verdes e vira um commit. Sem estimativa 
   - status, corpo, trecho exato do HTML ou linha do banco esperados
 ```
 Regras: cada critério `F0x-AC-*` e cada cross-feature `X-F0x-*` (em que esta feature é a consumidora) aparece no
-Coverage Manifest com pelo menos um item. Os comandos precisam rodar como escritos, no host, só com Docker, curl, git e
-Node (sem jq; para extrair um valor use `node -e` ou `docker compose exec db psql`). Consulta ao banco:
-`docker compose -p $CATRACA_PROJECT exec -T db psql -U catraca -d catraca -Atc "<sql>"` (o projeto vem do `.env.local`;
-o avaliador roda `. scripts/env.sh` antes). Tempos do gateway são reais: diga quanto esperar. Nada de item que dependa
-de mudar relógio, seed ou código.
+Coverage Manifest com pelo menos um item.
+
+**Comandos do contrato** — o avaliador roda com permissões restritas e o produto como o corretor sobe:
+- endereço literal `http://localhost:8080` e projeto Compose `catraca` (o avaliador sobe com banco limpo);
+- **sem** variáveis de shell (`$S`, `$WEB`), **sem** `$(...)`, **sem** `&`, **sem** `node -e`, **sem** `jq`; um comando
+  por linha; valores fixos (e-mails como `ana.f01@example.com`; o banco começa limpo, então não colidem);
+- permitidos: `curl` (com `-c`/`-b` em `/tmp/<feature>-*.jar`, `-w`, `-o`, `--parallel --parallel-max N` para
+  simultaneidade, globbing de URL `[1-30]`), `grep`, `sort`, `uniq`, `head`, `tail`, `wc`, `cat`, `seq | xargs -P`,
+  `sleep`, e consulta ao banco com `docker compose -p catraca exec -T db psql -U catraca -d catraca -Atc "<sql>"`;
+- valor gerado (id, código) que outro passo precisa: o passo seguinte o obtém por consulta SQL ou por `grep -o` na
+  resposta salva em arquivo, e o item diz ao avaliador para copiar o valor literal no comando seguinte;
+- tempos do gateway são reais: diga quanto esperar (`sleep N`). Nada de item que dependa de mudar relógio, seed ou código.
