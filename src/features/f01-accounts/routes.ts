@@ -1,9 +1,9 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
-import { verifyPassword, DUMMY_HASH } from './password.js';
-import { deleteExpiredSessions, findUserByEmail } from './repo.js';
+import { DUMMY_HASH, hashPassword, verifyPassword } from './password.js';
+import { deleteExpiredSessions, findUserByEmail, insertParticipant } from './repo.js';
 import { endSession, requireUser, sessionUser, startSession } from './session.js';
-import { MESSAGES, validateLogin } from './validation.js';
-import { loginPage, mePage } from './views.js';
+import { MESSAGES, validateLogin, validateSignup } from './validation.js';
+import { loginPage, mePage, signupPage } from './views.js';
 
 const HTML = 'text/html; charset=utf-8';
 
@@ -16,7 +16,33 @@ function field(body: unknown, key: string): string {
   return typeof value === 'string' ? value : '';
 }
 
+function isUniqueViolation(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === '23505';
+}
+
 export function registerRoutes(app: FastifyInstance): void {
+  app.get('/signup', async (_request, reply) => html(reply, 200, signupPage()));
+
+  app.post('/signup', async (request, reply) => {
+    // O campo role do corpo é ignorado: o cadastro sempre cria participante (D11).
+    const values = { name: field(request.body, 'name'), email: field(request.body, 'email') };
+    const result = validateSignup(request.body);
+    if (!result.ok) return html(reply, 422, signupPage({ values, errors: result.errors }));
+    const { name, email, password } = result.value;
+    const duplicate = () => html(reply, 409, signupPage({ values, errors: { email: MESSAGES.duplicateEmail } }));
+    if (await findUserByEmail(email)) return duplicate();
+    let userId: string;
+    try {
+      userId = await insertParticipant(name, email, await hashPassword(password));
+    } catch (error) {
+      // Cadastro simultâneo com o mesmo e-mail: a restrição UNIQUE decide quem fica.
+      if (isUniqueViolation(error)) return duplicate();
+      throw error;
+    }
+    await startSession(reply, userId);
+    return reply.redirect('/', 303);
+  });
+
   app.get('/login', async (_request, reply) => html(reply, 200, loginPage()));
 
   app.post('/login', async (request, reply) => {

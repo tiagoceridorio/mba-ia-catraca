@@ -63,6 +63,86 @@ describe('F01 seed', () => {
   });
 });
 
+describe('F01 cadastro', () => {
+  const countByEmail = async (email: string) =>
+    (await db.query<{ n: number }>('SELECT count(*)::int AS n FROM users WHERE lower(email) = lower($1)', [email])).rows[0]!.n;
+
+  it('GET /signup traz o formulário', async () => {
+    const res = await request('GET', '/signup');
+    expect(res.status).toBe(200);
+    for (const s of ['name="name"', 'name="email"', 'name="password"', 'type="password"', 'href="/login"']) expect(res.body).toContain(s);
+  });
+
+  it('cadastro válido cria participante (role do corpo ignorado), abre sessão e /me mostra o perfil', async () => {
+    const email = `ana.${RUN}@example.com`;
+    const res = await request('POST', '/signup', { form: { name: 'Ana Teste', email: ` Ana.${RUN}@Example.com `, password: 'segredo123', role: 'organizer' } });
+    expect(res.status).toBe(303);
+    expect(res.location).toBe('/');
+    const cookie = res.setCookies.find((c) => c.startsWith(`${COOKIE}=`))!;
+    expect(cookie).toMatch(/HttpOnly/);
+    const me = await request('GET', '/me', { token: tokenOf(res) });
+    expect(me.status).toBe(200);
+    expect(me.body).toContain('Ana Teste');
+    expect(me.body).toContain(email);
+    expect(me.body).toContain('<p>Perfil: Participante</p>');
+    const { rows } = await db.query<{ role: string; password_hash: string; sessions: number }>(
+      'SELECT role, password_hash, (SELECT count(*)::int FROM sessions s WHERE s.user_id = u.id) AS sessions FROM users u WHERE email = $1',
+      [email],
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.role).toBe('participant');
+    expect(rows[0]!.password_hash.startsWith('scrypt$')).toBe(true);
+    expect(rows[0]!.password_hash).not.toContain('segredo123');
+    expect(rows[0]!.sessions).toBe(1);
+  });
+
+  it('campos faltando ou inválidos: 422 com mensagens, valores de volta, sem cookie e sem linha', async () => {
+    const empty = await request('POST', '/signup', { form: { name: '', email: '', password: '' } });
+    expect(empty.status).toBe(422);
+    for (const m of ['Informe o nome', 'Informe um e-mail válido', 'A senha precisa ter pelo menos 8 caracteres']) expect(empty.body).toContain(m);
+    expect(empty.setCookies).toEqual([]);
+
+    const email = `caio.${RUN}@example`;
+    const bad = await request('POST', '/signup', { form: { name: 'Caio <b>', email, password: '1234567' } });
+    expect(bad.status).toBe(422);
+    expect(bad.body).toContain('Informe um e-mail válido');
+    expect(bad.body).toContain('A senha precisa ter pelo menos 8 caracteres');
+    expect(bad.body).not.toContain('Informe o nome');
+    expect(bad.body).toContain('value="Caio &lt;b&gt;"');
+    expect(bad.body).not.toContain('1234567');
+    expect(bad.setCookies).toEqual([]);
+    expect(await countByEmail(email)).toBe(0);
+  });
+
+  it('e-mail repetido em outra caixa: 409 «E-mail já cadastrado», conta original intacta', async () => {
+    const first = await request('POST', '/signup', { form: { name: 'Bia', email: `Bia.${RUN}@Example.com`, password: 'segredo123' } });
+    expect(first.status).toBe(303);
+    const second = await request('POST', '/signup', { form: { name: 'Bia Outra', email: `BIA.${RUN}@EXAMPLE.COM`, password: 'outrasenha' } });
+    expect(second.status).toBe(409);
+    expect(second.body).toContain('E-mail já cadastrado');
+    expect(second.setCookies).toEqual([]);
+    const { rows } = await db.query('SELECT email, name FROM users WHERE lower(email) = $1', [`bia.${RUN}@example.com`]);
+    expect(rows).toEqual([{ email: `bia.${RUN}@example.com`, name: 'Bia' }]);
+  });
+
+  it('cadastros simultâneos com o mesmo e-mail: um 303, o resto 409, uma conta só', async () => {
+    const email = `rajada.${RUN}@example.com`;
+    const results = await Promise.all(
+      [1, 2, 3, 4, 5].map((n) => request('POST', '/signup', { form: { name: `Rajada ${n}`, email, password: 'segredo123' } })),
+    );
+    expect(results.map((r) => r.status).sort()).toEqual([303, 409, 409, 409, 409]);
+    expect(await countByEmail(email)).toBe(1);
+  });
+
+  it('recém-cadastrado entra de novo com o e-mail em outra caixa', async () => {
+    await request('POST', '/signup', { form: { name: 'Edu Teste', email: `edu.${RUN}@example.com`, password: 'segredo123' } });
+    const { res, token } = await login(`EDU.${RUN}@example.com`, 'segredo123');
+    expect(res.status).toBe(303);
+    expect(res.location).toBe('/');
+    expect((await request('GET', '/me', { token })).body).toContain('Edu Teste');
+  });
+});
+
 describe('F01 login e logout', () => {
   it('participante da seed entra e cai na vitrine; /me mostra o perfil', async () => {
     const { res, token } = await login(SEED.p.email, SEED.p.password);
