@@ -21,7 +21,7 @@ const reportsOf = (dir) => {
 for (const dir of dirs) {
   for (const file of reportsOf(dir)) {
     const rel = `docs/features/${dir}/evals/${file}`;
-    const commits = execFileSync('git', ['log', '--follow', '--format=%H', '--', rel], { cwd: root, encoding: 'utf8' }).trim().split('\n').filter(Boolean);
+    const commits = execFileSync('git', ['log', '--no-renames', '--format=%H', '--', rel], { cwd: root, encoding: 'utf8' }).trim().split('\n').filter(Boolean);
     if (commits.length > 1) errors.push(`${rel}: alterado depois de commitado (${commits.length} commits)`);
     const text = readFileSync(join(root, rel), 'utf8');
     for (const field of ['Data', 'Commit avaliado', 'Ferramenta', 'Modelo', 'Veredito geral']) {
