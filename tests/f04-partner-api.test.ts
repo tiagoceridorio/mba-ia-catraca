@@ -167,6 +167,7 @@ async function tickets(eventId: string): Promise<TicketRow[]> {
 const ROUTES: Array<['GET' | 'POST', string]> = [
   ['GET', '/api/partner/events'],
   ['GET', '/api/partner/tickets/tkt_000000000000'],
+  ['POST', '/api/partner/events/evt_000000000000/purchases'],
 ];
 
 describe('F04-AC-01 chave X-Api-Key', () => {
@@ -186,6 +187,27 @@ describe('F04-AC-01 chave X-Api-Key', () => {
     const upper = await api('GET', '/api/partner/events', { key: null, headers: { 'X-Api-Key': KEY } });
     expect(upper.status).toBe(200);
     expect((await api('GET', '/api/partner/events')).status).toBe(200);
+  });
+
+  it('401 vem antes do corpo, do evento e da vaga, e compra sem chave válida não cria ingresso', async () => {
+    const event = await createEvent('Ordem401', 10);
+    const valid = { buyerEmail: `ana.${RUN}@example.com`, cardNumber: CARD.approveFast };
+    const cases: Array<[string, string | null, unknown]> = [
+      ['/api/partner/events/evt_000000000000/purchases', 'errada', '{"buyerEmail":'],
+      ['/api/partner/events/evt_000000000000/purchases', null, '{}'],
+      [`/api/partner/events/${event.id}/purchases`, 'errada', valid],
+      [`/api/partner/events/${event.id}/purchases`, null, valid],
+      [`/api/partner/events/${event.id}/purchases`, '', valid],
+      [`/api/partner/events/${event.id}/purchases`, 'errada', undefined],
+      [`/api/partner/events/${event.id}/purchases`, 'errada', 'x'.repeat(20_000)],
+    ];
+    for (const [path, key, body] of cases) {
+      const res = await api('POST', path, { key, body });
+      expect([res.status, res.body, res.type], `${path} ${String(key)}`).toEqual([401, UNAUTHORIZED, JSON_TYPE]);
+    }
+    expect(await tickets(event.id)).toHaveLength(0);
+    expect((await buyApi(event.id, valid)).status).toBe(202);
+    expect(await tickets(event.id)).toHaveLength(1);
   });
 
   it('ingresso existente não vaza sem chave', async () => {
@@ -290,5 +312,221 @@ describe('X-F04-F02-01 rascunho fora; publicado com vagas e preço vigentes', ()
     expect(edit.status).toBe(303);
     expect(await listed(event.id)).toEqual({ id: event.id, name: event.name, startsAt: '2030-03-10T21:00:00-03:00', priceCents: 9990, availableSeats: 4 });
     expect((await tickets(event.id)).map((t) => t.price_cents)).toEqual([12000]);
+  });
+});
+
+const PURCHASE_BODY_RE = /^\{"ticketId":"tkt_[0-9a-f]{12}","code":"[A-HJ-NP-Z2-9]{8}","status":"pending"\}$/;
+
+/** Corpos inválidos da unidade, passando pela rota. */
+const INVALID_BODIES: Array<[string, unknown]> = [
+  ['sem e-mail', { cardNumber: CARD.approveFast }],
+  ['sem cartão', { buyerEmail: 'ana@example.com' }],
+  ['e-mail sem arroba', { buyerEmail: 'ana-sem-arroba', cardNumber: CARD.approveFast }],
+  ['e-mail sem domínio', { buyerEmail: 'ana@', cardNumber: CARD.approveFast }],
+  ['e-mail sem ponto', { buyerEmail: 'ana@exemplo', cardNumber: CARD.approveFast }],
+  ['e-mail vazio', { buyerEmail: '', cardNumber: CARD.approveFast }],
+  ['e-mail número', '{"buyerEmail":123,"cardNumber":"4000000000000001"}'],
+  ['cartão 15', { buyerEmail: 'ana@example.com', cardNumber: '400000000000001' }],
+  ['cartão 17', { buyerEmail: 'ana@example.com', cardNumber: '40000000000000011' }],
+  ['cartão espaços', { buyerEmail: 'ana@example.com', cardNumber: '4000 0000 0000 0001' }],
+  ['cartão hífens', { buyerEmail: 'ana@example.com', cardNumber: '4000-0000-0000-0001' }],
+  ['cartão letra', { buyerEmail: 'ana@example.com', cardNumber: '400000000000000A' }],
+  ['cartão número', '{"buyerEmail":"ana@example.com","cardNumber":4000000000000001}'],
+  ['json quebrado', '{"buyerEmail":'],
+  ['array', '[]'],
+  ['null', 'null'],
+  ['número', '1'],
+  ['string', '"x"'],
+  ['objeto vazio', '{}'],
+];
+
+describe('F04-AC-03 compra pela API', () => {
+  it('202 pending na hora; linha partner sem conta, e-mail normalizado, preço vigente; extras ignorados', async () => {
+    const event = await createEvent('Compra', 10, { price: '45,00' });
+    const started = performance.now();
+    const res = await buyApi(event.id, {
+      buyerEmail: ` Ana.${RUN}@Example.COM `,
+      cardNumber: CARD.approveFast,
+      priceCents: 1,
+      status: 'confirmed',
+      channel: 'showcase',
+      eventId: 'evt_000000000000',
+    });
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(res.status).toBe(202);
+    expect(res.type).toBe(JSON_TYPE);
+    expect(res.body).toMatch(PURCHASE_BODY_RE);
+    const body = JSON.parse(res.body) as { ticketId: string; code: string };
+    expect(body.ticketId).toMatch(TICKET_ID_RE);
+    expect(body.code).toMatch(CODE_RE);
+    expect(await tickets(event.id)).toEqual([
+      {
+        id: body.ticketId,
+        code: body.code,
+        status: 'pending',
+        channel: 'partner',
+        buyer_user_id: null,
+        buyer_email: `ana.${RUN}@example.com`,
+        price_cents: 4500,
+        card_last4: '0001',
+      },
+    ]);
+  });
+
+  it('e-mail igual ao do participante da seed não liga o ingresso à conta; JSON vale sem Content-Type JSON', async () => {
+    const event = await createEvent('CompraSeed', 10);
+    expect((await buyApi(event.id, { buyerEmail: 'participante@example.com', cardNumber: CARD.approveFast })).status).toBe(202);
+    const plain = await api('POST', `/api/partner/events/${event.id}/purchases`, {
+      body: JSON.stringify({ buyerEmail: `bia.${RUN}@example.com`, cardNumber: CARD.approveFast }),
+      headers: { 'content-type': 'text/plain' },
+    });
+    expect(plain.status).toBe(202);
+    const urlencoded = await api('POST', `/api/partner/events/${event.id}/purchases`, {
+      body: JSON.stringify({ buyerEmail: `cia.${RUN}@example.com`, cardNumber: CARD.approveFast }),
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    });
+    expect(urlencoded.status).toBe(202);
+    const rows = await tickets(event.id);
+    expect(rows.map((t) => [t.buyer_email, t.channel, t.buyer_user_id])).toEqual([
+      ['participante@example.com', 'partner', null],
+      [`bia.${RUN}@example.com`, 'partner', null],
+      [`cia.${RUN}@example.com`, 'partner', null],
+    ]);
+    const mine = await page('/me/tickets', tokenP);
+    expect(mine.status).toBe(200);
+    expect(mine.body).not.toContain(event.name);
+  });
+
+  it('422 invalid_request sem linha, inclusive em evento inexistente e esgotado (422 vence 404 e 409)', async () => {
+    const open = await createEvent('Invalido', 10);
+    const full = await createEvent('InvalidoLotado', 1);
+    expect((await buyApi(full.id)).status).toBe(202);
+    const draft = await createEvent('InvalidoRascunho', 1, { publish: false });
+    for (const eventId of [open.id, full.id, draft.id, 'evt_000000000000']) {
+      for (const [label, body] of INVALID_BODIES) {
+        const res = await buyApi(eventId, body);
+        expect([res.status, res.body, res.type], `${label} em ${eventId}`).toEqual([422, INVALID, JSON_TYPE]);
+      }
+      const empty = await api('POST', `/api/partner/events/${eventId}/purchases`);
+      expect([empty.status, empty.body, empty.type], `sem corpo em ${eventId}`).toEqual([422, INVALID, JSON_TYPE]);
+      const big = await buyApi(eventId, JSON.stringify({ buyerEmail: 'ana@example.com', cardNumber: CARD.approveFast, pad: 'x'.repeat(10_000) }));
+      expect([big.status, big.body], `corpo grande em ${eventId}`).toEqual([422, INVALID]);
+    }
+    expect(await tickets(open.id)).toHaveLength(0);
+    expect(await tickets(full.id)).toHaveLength(1);
+    expect(await tickets(draft.id)).toHaveLength(0);
+    // espaços só nas pontas do cartão valem, como na vitrine
+    expect((await buyApi(open.id, { buyerEmail: 'ana@example.com', cardNumber: ` ${CARD.approveFast} ` })).status).toBe(202);
+    expect((await tickets(open.id)).map((t) => t.card_last4)).toEqual(['0001']);
+  });
+
+  it('404 event_not_available para inexistente, id malformado, rascunho e cancelado; 409 sold_out sem vaga', async () => {
+    const draft = await createEvent('OrdemR', 1, { publish: false });
+    const cancelled = await createEvent('OrdemC', 1);
+    await db.query("UPDATE events SET status = 'cancelled', cancelled_at = now(), updated_at = now() WHERE id = $1", [cancelled.id]);
+    for (const id of ['evt_000000000000', 'nao-existe', draft.id, cancelled.id]) {
+      const res = await buyApi(id);
+      expect([res.status, res.body, res.type], id).toEqual([404, NOT_AVAILABLE, JSON_TYPE]);
+    }
+    const full = await createEvent('OrdemL', 1);
+    expect((await buyApi(full.id)).status).toBe(202);
+    for (const card of [CARD.approveFast, CARD.declineFast]) {
+      const res = await buyApi(full.id, { buyerEmail: `bia.${RUN}@example.com`, cardNumber: card });
+      expect([res.status, res.body, res.type]).toEqual([409, SOLD_OUT, JSON_TYPE]);
+    }
+    expect(await tickets(draft.id)).toHaveLength(0);
+    expect(await tickets(cancelled.id)).toHaveLength(0);
+    expect(await tickets(full.id)).toHaveLength(1);
+  });
+
+  it('ingresso da API aparece na consulta com campos exatos', async () => {
+    const event = await createEvent('ConsultaApi', 5);
+    const res = await buyApi(event.id, { buyerEmail: `ana.${RUN}@example.com`, cardNumber: CARD.approveSlow });
+    const body = JSON.parse(res.body) as { ticketId: string; code: string };
+    const got = await api('GET', `/api/partner/tickets/${body.ticketId}`);
+    expect(got.body).toBe(JSON.stringify({ ticketId: body.ticketId, code: body.code, eventId: event.id, status: 'pending', checkedIn: false }));
+  });
+});
+
+describe('X-F04-F03-01 lotação compartilhada com a vitrine', () => {
+  it('esgotado pela API → vitrine «Ingressos esgotados»; esgotado pela vitrine → API 409', async () => {
+    const one = await createEvent('Dividido1', 2);
+    expect((await buyApi(one.id)).status).toBe(202);
+    expect((await buyApi(one.id)).status).toBe(202);
+    const detail = await page(`/events/${one.id}`, tokenP);
+    expect(detail.status).toBe(200);
+    expect(detail.body).toContain('Ingressos esgotados');
+    expect(detail.body).not.toContain('name="cardNumber"');
+    const showcase = await buyShowcase(one.id);
+    expect(showcase.status).toBe(409);
+    expect(showcase.body).toContain('Ingressos esgotados');
+    expect((await listed(one.id))?.availableSeats).toBe(0);
+
+    const two = await createEvent('Dividido2', 1);
+    expect((await buyShowcase(two.id)).status).toBe(303);
+    expect(await buyApi(two.id)).toMatchObject({ status: 409, body: SOLD_OUT });
+    expect((await listed(two.id))?.availableSeats).toBe(0);
+    expect((await tickets(one.id)).map((t) => t.channel)).toEqual(['partner', 'partner']);
+    expect((await tickets(two.id)).map((t) => t.channel)).toEqual(['showcase']);
+  });
+
+  it('rajada mista simultânea (15 API + 15 vitrine) em lotação 5 → exatamente 5 sucessos e 5 linhas', async () => {
+    const event = await createEvent('Misto', 5);
+    const calls = [
+      ...Array.from({ length: 15 }, () => buyApi(event.id)),
+      ...Array.from({ length: 15 }, () => buyShowcase(event.id)),
+    ];
+    const results = await Promise.all(calls);
+    const ok = results.filter((r) => r.status === 202 || r.status === 303).length;
+    const refused = results.filter((r) => r.status === 409).length;
+    expect([ok, refused]).toEqual([5, 25]);
+    expect(await tickets(event.id)).toHaveLength(5);
+    expect((await listed(event.id))?.availableSeats).toBe(0);
+  });
+});
+
+describe('X-F04-F03-02 rajada pela API', () => {
+  it('cinco rodadas de 30 compras simultâneas em lotação 5 → 5×202 e 25×409', async () => {
+    for (let round = 1; round <= 5; round++) {
+      const event = await createEvent(`Rajada${round}`, 5);
+      const results = await Promise.all(
+        Array.from({ length: 30 }, (_, i) => buyApi(event.id, { buyerEmail: `rajada${i}.${RUN}@example.com`, cardNumber: CARD.approveFast })),
+      );
+      const accepted = results.filter((r) => r.status === 202);
+      const soldOut = results.filter((r) => r.status === 409);
+      expect([accepted.length, soldOut.length], `rodada ${round}`).toEqual([5, 25]);
+      for (const r of accepted) expect(r.body).toMatch(PURCHASE_BODY_RE);
+      for (const r of soldOut) expect(r.body).toBe(SOLD_OUT);
+      const rows = await tickets(event.id);
+      expect(rows).toHaveLength(5);
+      expect(new Set(rows.map((t) => t.code)).size).toBe(5);
+      expect(rows.every((t) => t.channel === 'partner')).toBe(true);
+      expect((await listed(event.id))?.availableSeats).toBe(0);
+    }
+  });
+});
+
+describe('X-F04-F03-03 gateway pela API', () => {
+  it('0001: pendente → confirmado', async () => {
+    const event = await createEvent('GatewayOk', 3);
+    const body = JSON.parse((await buyApi(event.id)).body) as { ticketId: string };
+    expect(JSON.parse((await api('GET', `/api/partner/tickets/${body.ticketId}`)).body).status).toBe('pending');
+    await sleep(fastGatewayMs());
+    expect(JSON.parse((await api('GET', `/api/partner/tickets/${body.ticketId}`)).body).status).toBe('confirmed');
+  });
+
+  it('0002 em lotação 1: ocupa a vaga enquanto pendente; a recusa libera a vaga', async () => {
+    const event = await createEvent('GatewayRecusa', 1);
+    const res = await buyApi(event.id, { buyerEmail: `ana.${RUN}@example.com`, cardNumber: CARD.declineFast });
+    const first = JSON.parse(res.body) as { ticketId: string };
+    expect((await listed(event.id))?.availableSeats).toBe(0);
+    expect(await buyApi(event.id)).toMatchObject({ status: 409, body: SOLD_OUT });
+    await sleep(fastGatewayMs());
+    expect(JSON.parse((await api('GET', `/api/partner/tickets/${first.ticketId}`)).body).status).toBe('declined');
+    expect((await listed(event.id))?.availableSeats).toBe(1);
+    const again = await buyApi(event.id);
+    expect(again.status).toBe(202);
+    expect(again.body).toMatch(PURCHASE_BODY_RE);
+    expect((await listed(event.id))?.availableSeats).toBe(0);
   });
 });

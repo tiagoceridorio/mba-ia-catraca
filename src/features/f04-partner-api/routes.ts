@@ -4,10 +4,11 @@ import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from
 import { config } from '../../config.js';
 import { pool } from '../../db/pool.js';
 import { availableSeats, listOnSaleEvents } from '../f02-events/index.js';
-import { getTicket, occupiedSeats } from '../f03-purchase/index.js';
+import { getTicket, occupiedSeats, purchaseTicket } from '../f03-purchase/index.js';
 import { errorBody, type PartnerErrorCode } from './errors.js';
 import { PARTNER_KEY_HEADER, isPartnerKey } from './key.js';
-import { toPartnerEvent, toPartnerTicket } from './serialize.js';
+import { toPartnerEvent, toPartnerPurchase, toPartnerTicket } from './serialize.js';
+import { parsePurchaseBody } from './validation.js';
 
 export const BODY_LIMIT = 8 * 1024;
 
@@ -40,6 +41,28 @@ export function registerRoutes(scope: FastifyInstance): void {
     const events = await listOnSaleEvents();
     const body = await Promise.all(events.map(async (event) => toPartnerEvent(event, availableSeats(event, await occupiedSeats(pool, event.id)))));
     return reply.code(200).send(body);
+  });
+
+  // D4, D5: corpo (422) → evento (404) → vaga (409), tudo pelo purchaseTicket da F03 (trava a linha do evento).
+  // O evento vem da URL, o preço da linha travada e o canal é sempre partner; campos extras do corpo são ignorados.
+  scope.post<{ Params: { eventId: string } }>('/api/partner/events/:eventId/purchases', { bodyLimit: BODY_LIMIT }, async (request, reply) => {
+    const parsed = parsePurchaseBody(request.body);
+    if (!parsed.ok) return fail(reply, 422, 'invalid_request');
+    const result = await purchaseTicket({
+      eventId: request.params.eventId,
+      buyer: { userId: null, email: parsed.value.buyerEmail },
+      cardNumber: parsed.value.cardNumber,
+      channel: 'partner',
+    });
+    if (result.ok) return reply.code(202).send(toPartnerPurchase(result.ticket));
+    switch (result.error) {
+      case 'event_not_available':
+        return fail(reply, 404, 'event_not_available');
+      case 'sold_out':
+        return fail(reply, 409, 'sold_out');
+      case 'invalid_card':
+        return fail(reply, 422, 'invalid_request');
+    }
   });
 
   // D9: busca só pelo id; qualquer outra coisa → 404.
