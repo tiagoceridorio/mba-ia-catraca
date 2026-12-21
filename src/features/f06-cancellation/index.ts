@@ -1,7 +1,9 @@
 import type { FeatureModule } from '../types.js';
+import { registerRoutes } from './routes.js';
+import { cancelSection } from './section.js';
 
 // F06 Cancelamento: ver docs/features/F06-cancelamento/. Só a feature F06 edita esta pasta.
-export const feature: FeatureModule = { id: 'F06' };
+export const feature: FeatureModule = { id: 'F06', register: registerRoutes, managementSections: [cancelSection] };
 
 // API pública da F06 (spec §2), usada pela F07.
 export type { CancelResult } from './model.js';
