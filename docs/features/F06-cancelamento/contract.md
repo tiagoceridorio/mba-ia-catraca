@@ -374,11 +374,11 @@ corpo é comparado inteiro, caractere a caractere.
     com corpo e ao de um id inexistente — não revela que o evento existe
   - `visitante 302 http://localhost:8080/login`
   - o participante recebe exatamente `Acesso restrito a organizadores` e `participante 403`
-  - `intacto published confirmed t`: ninguém além do dono cancelou
+  - `intacto published confirmed true`: ninguém além do dono cancelou
   - `cancel-rascunho 409` com exatamente as quatro linhas `<strong>Só evento publicado pode ser cancelado</strong>`,
     `id="cancelamento-resultado"`, `Status: Rascunho` e
     `O cancelamento fica disponível depois que o evento é publicado.`; sem botão de cancelamento (`0`);
-    `rascunho draft t`
+    `rascunho draft true`
   - `cancel-dono 303 http://localhost:8080/organizer/events/<IDD>`; `cancelado cancelled refunded`
 
 ## Worker
