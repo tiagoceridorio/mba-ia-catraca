@@ -7,8 +7,8 @@ conversa do implementador. Ele recebe só: o commit, o contrato da feature, o PR
    ambiente ou dependências. Não faz commit. Se um item não puder ser medido como está escrito, o item fica BLOCKED
    com o motivo; não inventa um jeito de passar.
 2. Ordem: (a) confere que a árvore está no commit avaliado; (b) roda `./scripts/gates.sh`; se um gate falhar, todos os
-   itens ficam BLOCKED e o veredito é REPROVADO; (c) sobe o ambiente com `./scripts/up.sh` no projeto próprio do
-   avaliador; (d) executa cada item do contrato na ordem, com evidência bruta; (e) derruba com `./scripts/down.sh`.
+   itens ficam BLOCKED e o veredito é REPROVADO; (c) sobe o ambiente como o corretor: `./scripts/down.sh --clean` e
+   `./scripts/up.sh` (projeto `catraca`, porta 8080, banco limpo); (d) executa cada item do contrato na ordem, com evidência bruta; (e) derruba com `./scripts/down.sh --clean`.
 3. Item PASS só se todos os `then` forem observados. Critério aprovado só se todos os itens dele passarem.
    Veredito geral APROVADO só com 100% dos itens PASS.
 4. Tempo: os cartões lentos (0003/0004) usam os tempos reais do brief no ambiente do avaliador; espere de verdade.
