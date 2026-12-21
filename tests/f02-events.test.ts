@@ -247,3 +247,170 @@ describe('F02 acesso à criação (X-F02-F01-01)', () => {
     expect((await rowsByName(name)).map((r) => [r.organizer_email, r.status])).toEqual([['org.a@example.com', 'draft']]);
   });
 });
+
+describe('F02 página de gestão e edição', () => {
+  it('página do dono traz dados, edição preenchida e Publicar', async () => {
+    const name = `Gestao F02 ${RUN}`;
+    const id = await createAs(tokenA, name);
+    const res = await request('GET', `/organizer/events/${id}`, { token: tokenA });
+    expect(res.status).toBe(200);
+    for (const s of [
+      `<h1>${name}</h1>`,
+      '<p>Status: Rascunho</p>',
+      '<p>Início: 10/03/2030 21:00</p>',
+      '<p>Local: Porão F02</p>',
+      '<p>Lotação: 50</p>',
+      '<p>Preço: R$ 150,00</p>',
+      `action="/organizer/events/${id}/edit"`,
+      `<form method="post" action="/organizer/events/${id}/publish"><button>Publicar</button></form>`,
+      'value="2030-03-10T21:00"',
+      'value="150,00"',
+      'value="50"',
+      'Salvar alterações',
+      'href="/organizer/events"',
+    ]) {
+      expect(res.body).toContain(s);
+    }
+  });
+
+  it('edição válida grava e a página mostra os novos dados', async () => {
+    const id = await createAs(tokenA, `Original F02 ${RUN}`);
+    const name = `Editado F02 ${RUN}`;
+    const res = await request('POST', `/organizer/events/${id}/edit`, {
+      token: tokenA,
+      form: { name, startsAt: '2031-05-20T19:30', venue: 'Teatro F02', capacity: '80', price: '175,50', status: 'published' },
+    });
+    expect([res.status, res.location]).toEqual([303, `/organizer/events/${id}`]);
+    const page = (await request('GET', `/organizer/events/${id}`, { token: tokenA })).body;
+    for (const s of [name, 'Status: Rascunho', 'Início: 20/05/2031 19:30', 'Local: Teatro F02', 'Lotação: 80', 'Preço: R$ 175,50']) expect(page).toContain(s);
+    expect(page).not.toContain(`Original F02 ${RUN}`);
+    expect(await rowById(id)).toMatchObject({ name, status: 'draft', venue: 'Teatro F02', capacity: 80, price_cents: 17550, starts_local: '2031-05-20 19:30' });
+  });
+
+  it('edição inválida de evento publicado: 422 com a mensagem e nada muda', async () => {
+    const name = `Valida F02 ${RUN}`;
+    const id = await createAs(tokenA, name);
+    expect((await request('POST', `/organizer/events/${id}/publish`, { token: tokenA })).status).toBe(303);
+    const before = await rowById(id);
+    const cases: [Record<string, string>, string[]][] = [
+      [form(name, { startsAt: '2020-01-01T10:00' }), [MESSAGES.past]],
+      [form(name, { capacity: '0' }), [MESSAGES.capacity]],
+      [form(name, { price: '0,00' }), [MESSAGES.price]],
+      [form('', {}), [MESSAGES.name]],
+      [form(name, { capacity: '1.5', price: 'abc' }), [MESSAGES.capacity, MESSAGES.price]],
+    ];
+    for (const [body, expected] of cases) {
+      const res = await request('POST', `/organizer/events/${id}/edit`, { token: tokenA, form: body });
+      expect(res.status).toBe(422);
+      expect(Object.values(MESSAGES).filter((m) => res.body.includes(m)).sort()).toEqual([...expected].sort());
+      expect(res.body).toContain(`action="/organizer/events/${id}/edit"`);
+    }
+    expect(await rowById(id)).toEqual(before);
+    expect(before).toMatchObject({ status: 'published', venue: 'Porão F02', capacity: 50, price_cents: 15000, starts_local: '2030-03-10 21:00' });
+  });
+
+  it('dono editando com corpo vazio recebe 422', async () => {
+    const id = await createAs(tokenA, `Vazio F02 ${RUN}`);
+    const res = await request('POST', `/organizer/events/${id}/edit`, { token: tokenA });
+    expect(res.status).toBe(422);
+    expect(res.body).toContain(MESSAGES.name);
+  });
+
+  it('evento cujo início já passou: editar só o preço dá 422 «A data de início precisa estar no futuro»', async () => {
+    const name = `Passado F02 ${RUN}`;
+    const id = await createAs(tokenA, name);
+    await db.query("UPDATE events SET starts_at = now() - interval '1 day' WHERE id = $1", [id]);
+    const before = await rowById(id);
+    const page = await request('GET', `/organizer/events/${id}`, { token: tokenA });
+    const startsAt = /name="startsAt" value="([^"]+)"/.exec(page.body)?.[1] ?? '';
+    expect(startsAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
+    const res = await request('POST', `/organizer/events/${id}/edit`, { token: tokenA, form: form(name, { startsAt, price: '99,00' }) });
+    expect(res.status).toBe(422);
+    expect(res.body).toContain(MESSAGES.past);
+    expect(await rowById(id)).toEqual(before);
+  });
+});
+
+describe('F02 publicação', () => {
+  it('publicar: 303, published, sem botão Publicar; republicar não muda published_at', async () => {
+    const id = await createAs(tokenA, `Publica F02 ${RUN}`);
+    const res = await request('POST', `/organizer/events/${id}/publish`, { token: tokenA, emptyForm: true });
+    expect([res.status, res.location]).toEqual([303, `/organizer/events/${id}`]);
+    const first = await rowById(id);
+    expect(first.status).toBe('published');
+    expect(first.published_at).toBeInstanceOf(Date);
+    const page = (await request('GET', `/organizer/events/${id}`, { token: tokenA })).body;
+    expect(page).toContain('Status: Publicado');
+    expect(page).not.toContain(`/organizer/events/${id}/publish`);
+    expect(page).toContain(`action="/organizer/events/${id}/edit"`);
+    const again = await request('POST', `/organizer/events/${id}/publish`, { token: tokenA });
+    expect([again.status, again.location]).toEqual([303, `/organizer/events/${id}`]);
+    expect((await rowById(id)).published_at?.getTime()).toBe(first.published_at?.getTime());
+  });
+
+  it('evento cancelado: edição e publicação dão 409 e a página não tem formulários', async () => {
+    const id = await createAs(tokenA, `Cancelado F02 ${RUN}`);
+    await db.query("UPDATE events SET status = 'cancelled', published_at = now(), cancelled_at = now() WHERE id = $1", [id]);
+    const before = await rowById(id);
+    for (const res of [
+      await request('POST', `/organizer/events/${id}/edit`, { token: tokenA, form: form(`Mudou F02 ${RUN}`) }),
+      await request('POST', `/organizer/events/${id}/publish`, { token: tokenA }),
+    ]) {
+      expect(res.status).toBe(409);
+      expect(res.body).toContain('Evento cancelado não pode ser alterado');
+      expect(res.body).not.toContain(`/organizer/events/${id}/edit`);
+      expect(res.body).not.toContain(`/organizer/events/${id}/publish`);
+    }
+    const page = await request('GET', `/organizer/events/${id}`, { token: tokenA });
+    expect(page.status).toBe(200);
+    expect(page.body).toContain('Status: Cancelado');
+    expect(page.body).not.toContain(`/organizer/events/${id}/edit`);
+    expect(page.body).not.toContain(`/organizer/events/${id}/publish`);
+    expect(await rowById(id)).toEqual(before);
+  });
+});
+
+describe('F02 gestão por dono (R13)', () => {
+  it('B recebe 404 sem dado do evento de A, igual ao de id inexistente, e nada muda', async () => {
+    const name = `Segredo F02 ${RUN}`;
+    const id = await createAs(tokenA, name, { venue: 'Cofre F02', price: '321,00' });
+    const before = await rowById(id);
+    const missing = await request('GET', '/organizer/events/evt_000000000000', { token: tokenB });
+    expect(missing.status).toBe(404);
+    const responses = [
+      await request('GET', `/organizer/events/${id}`, { token: tokenB }),
+      await request('POST', `/organizer/events/${id}/edit`, { token: tokenB, form: form(`Hack F02 ${RUN}`, { capacity: '1', price: '1,00' }) }),
+      await request('POST', `/organizer/events/${id}/edit`, { token: tokenB }),
+      await request('POST', `/organizer/events/${id}/edit`, { token: tokenB, emptyForm: true }),
+      await request('POST', `/organizer/events/${id}/publish`, { token: tokenB }),
+      await request('GET', '/organizer/events/qualquer-id', { token: tokenB }),
+      await request('POST', '/organizer/events/qualquer-id/edit', { token: tokenB }),
+      await request('POST', '/organizer/events/qualquer-id/publish', { token: tokenB }),
+    ];
+    for (const res of responses) {
+      expect(res.status).toBe(404);
+      expect(res.body).toContain('Página não encontrada');
+      for (const leak of [name, 'Cofre F02', 'R$ 321,00', id, 'Status:', 'Lotação']) expect(res.body).not.toContain(leak);
+      expect(res.body).toBe(missing.body);
+    }
+    expect(await rowById(id)).toEqual(before);
+    expect((await request('GET', `/organizer/events/${id}`, { token: tokenA })).status).toBe(200);
+  });
+
+  it('visitante e participante não chegam à gestão', async () => {
+    const id = await createAs(tokenA, `Guarda F02 ${RUN}`);
+    const routes = [
+      ['GET', `/organizer/events/${id}`],
+      ['POST', `/organizer/events/${id}/edit`],
+      ['POST', `/organizer/events/${id}/publish`],
+    ] as const;
+    for (const [method, path] of routes) {
+      const visitor = await request(method, path);
+      expect([visitor.status, visitor.location]).toEqual([302, '/login']);
+      const participant = await request(method, path, { token: tokenP });
+      expect(participant.status).toBe(403);
+      expect(participant.body).toContain('Acesso restrito a organizadores');
+    }
+    expect((await rowById(id)).status).toBe('draft');
+  });
+});
