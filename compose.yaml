@@ -1,0 +1,50 @@
+# Produto: banco, app (vitrine, área do organizador e API de parceiros) e worker do gateway simulado.
+# O nome do projeto vem de scripts/env.sh (CATRACA_PROJECT): main usa "catraca", cada worktree o seu.
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: catraca
+      POSTGRES_PASSWORD: catraca
+      POSTGRES_DB: catraca
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U catraca -d catraca"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  app:
+    build:
+      context: .
+      target: runtime
+    environment: &app-env
+      DATABASE_URL: postgres://catraca:catraca@db:5432/catraca
+      PORT: "8080"
+      PARTNER_API_KEY: ${PARTNER_API_KEY:-catraca-parceiro-dev}
+      SESSION_SECRET: ${SESSION_SECRET:-catraca-sessao-dev-nao-use-em-producao}
+      GATEWAY_DELAY_SCALE: ${GATEWAY_DELAY_SCALE:-1}
+    ports:
+      - "${CATRACA_PORT:-8080}:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+
+  worker:
+    build:
+      context: .
+      target: runtime
+    command: ["node", "dist/worker.js"]
+    environment: *app-env
+    depends_on:
+      app:
+        condition: service_healthy
+
+volumes:
+  db-data:

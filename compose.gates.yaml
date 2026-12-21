@@ -1,0 +1,29 @@
+# Sobreposição dos gates: banco em tmpfs, nenhuma porta no host, e o serviço "tests"
+# que roda typecheck e testes contra a app e o banco deste projeto efêmero.
+services:
+  db:
+    volumes: !reset []
+    tmpfs:
+      - /var/lib/postgresql/data
+  app:
+    ports: !reset []
+    environment:
+      GATEWAY_DELAY_SCALE: ${GATES_GATEWAY_DELAY_SCALE:-0.1}
+  worker:
+    environment:
+      GATEWAY_DELAY_SCALE: ${GATES_GATEWAY_DELAY_SCALE:-0.1}
+  tests:
+    build:
+      context: .
+      target: test
+    environment:
+      DATABASE_URL: postgres://catraca:catraca@db:5432/catraca
+      APP_URL: http://app:8080
+      PARTNER_API_KEY: ${PARTNER_API_KEY:-catraca-parceiro-dev}
+      GATEWAY_DELAY_SCALE: ${GATES_GATEWAY_DELAY_SCALE:-0.1}
+    depends_on:
+      app:
+        condition: service_healthy
+      worker:
+        condition: service_started
+    profiles: ["gates"]

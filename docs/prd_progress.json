@@ -1,0 +1,127 @@
+{
+  "schema_version": 1,
+  "prd_path": "docs/PRD.md",
+  "generated_at": "2026-12-21T17:12:14Z",
+  "features": {
+    "F01": {
+      "name": "Contas e acesso",
+      "priority": 1,
+      "wave": 1,
+      "dependencies": [],
+      "status": "pending",
+      "cycles": 0,
+      "failure_reason": null,
+      "report_path": null,
+      "pr": null,
+      "started_at": null,
+      "updated_at": "2026-12-21T17:12:14Z",
+      "completed_at": null
+    },
+    "F02": {
+      "name": "Eventos e gestão",
+      "priority": 1,
+      "wave": 2,
+      "dependencies": [
+        "F01"
+      ],
+      "status": "pending",
+      "cycles": 0,
+      "failure_reason": null,
+      "report_path": null,
+      "pr": null,
+      "started_at": null,
+      "updated_at": "2026-12-21T17:12:14Z",
+      "completed_at": null
+    },
+    "F03": {
+      "name": "Compra e vagas",
+      "priority": 1,
+      "wave": 3,
+      "dependencies": [
+        "F01",
+        "F02"
+      ],
+      "status": "pending",
+      "cycles": 0,
+      "failure_reason": null,
+      "report_path": null,
+      "pr": null,
+      "started_at": null,
+      "updated_at": "2026-12-21T17:12:14Z",
+      "completed_at": null
+    },
+    "F04": {
+      "name": "API de parceiros",
+      "priority": 1,
+      "wave": 4,
+      "dependencies": [
+        "F02",
+        "F03"
+      ],
+      "status": "pending",
+      "cycles": 0,
+      "failure_reason": null,
+      "report_path": null,
+      "pr": null,
+      "started_at": null,
+      "updated_at": "2026-12-21T17:12:14Z",
+      "completed_at": null
+    },
+    "F05": {
+      "name": "Check-in",
+      "priority": 2,
+      "wave": 4,
+      "dependencies": [
+        "F02",
+        "F03"
+      ],
+      "status": "pending",
+      "cycles": 0,
+      "failure_reason": null,
+      "report_path": null,
+      "pr": null,
+      "started_at": null,
+      "updated_at": "2026-12-21T17:12:14Z",
+      "completed_at": null
+    },
+    "F06": {
+      "name": "Cancelamento",
+      "priority": 1,
+      "wave": 5,
+      "dependencies": [
+        "F02",
+        "F03",
+        "F04",
+        "F05"
+      ],
+      "status": "pending",
+      "cycles": 0,
+      "failure_reason": null,
+      "report_path": null,
+      "pr": null,
+      "started_at": null,
+      "updated_at": "2026-12-21T17:12:14Z",
+      "completed_at": null
+    },
+    "F07": {
+      "name": "Painel",
+      "priority": 2,
+      "wave": 6,
+      "dependencies": [
+        "F02",
+        "F03",
+        "F04",
+        "F05",
+        "F06"
+      ],
+      "status": "pending",
+      "cycles": 0,
+      "failure_reason": null,
+      "report_path": null,
+      "pr": null,
+      "started_at": null,
+      "updated_at": "2026-12-21T17:12:14Z",
+      "completed_at": null
+    }
+  }
+}
