@@ -63,5 +63,5 @@ export async function renderManagementPage(
   opts: ManagementPageOptions = {},
 ): Promise<FastifyReply> {
   const body = await managementPageHtml(request, event, opts);
-  return reply.code(opts.status ?? 200).type('text/html; charset=utf-8').send(body);
+  return reply.code(opts.status ?? 200).type('text/html; charset=utf-8').send(`${body}\n`);
 }

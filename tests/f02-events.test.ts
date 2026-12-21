@@ -387,6 +387,10 @@ describe('F02 gestão por dono (R13)', () => {
       await request('POST', '/organizer/events/qualquer-id/edit', { token: tokenB }),
       await request('POST', '/organizer/events/qualquer-id/publish', { token: tokenB }),
     ];
+    // Regressão: o corpo termina em \n, senão `cat a b | sort | uniq -u` cola a última linha de a na primeira de b.
+    expect(missing.body.endsWith('\n')).toBe(true);
+    const lines = `${missing.body}${responses[0]!.body}`.split('\n').filter(Boolean);
+    expect(lines.filter((l) => lines.indexOf(l) === lines.lastIndexOf(l))).toEqual([]);
     for (const res of responses) {
       expect(res.status).toBe(404);
       expect(res.body).toContain('Página não encontrada');

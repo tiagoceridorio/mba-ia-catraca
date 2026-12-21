@@ -19,8 +19,9 @@ import { myEventsPage, newEventPage, notFoundPage, showcasePage } from './views.
 
 export const HTML = 'text/html; charset=utf-8';
 
+/** Toda página termina em quebra de linha: ferramentas de linha (cat, sort, uniq) leem a última linha inteira. */
 export function html(reply: FastifyReply, status: number, body: string): FastifyReply {
-  return reply.code(status).type(HTML).send(body);
+  return reply.code(status).type(HTML).send(body.endsWith('\n') ? body : `${body}\n`);
 }
 
 type IdParams = { Params: { id: string } };
